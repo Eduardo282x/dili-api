@@ -58,7 +58,6 @@ El servidor valida el entorno al arrancar y se conecta a PostgreSQL al iniciar, 
 
 - Esquema: `prisma/schema.prisma`.
 - Configuración del CLI: `prisma.config.ts` (lee `.env` con `dotenv/config`).
-- Modelo inicial: `User` (`id` UUID, `name`, `email` único, `phone`, `role` como enum `UserRole` con `passenger`, `driver`, `admin`).
 - **No hay migraciones creadas todavía.** Cuando definas la base, generá la primera con:
 
 ```bash
@@ -67,12 +66,23 @@ pnpm prisma:migrate --name init
 
 - El cliente se genera automáticamente en `pnpm install` y `pnpm build`. En producción/CI, aplicá `pnpm prisma:deploy` antes de iniciar la app.
 
+### Modelo de datos
+
+- **Identidad y acceso:** `User` (rol único `passenger | driver | admin`, nombres, apellidos, cédula única, email único, teléfono, estado), `UserCredential` (hash de contraseña solo para admin), `OAuthAccount` (`google`/`apple`), `UserSession` (una fila por usuario para impedir dos sesiones activas) y `UserAddress` (direcciones guardadas, con una principal).
+- **Conductores:** `DriverPaymentMethod` con datos de cobro por método (`cash`, `zelle`, `bank_transfer`, `mobile_payment`, `binance`), `VehicleType` (Moto, Carro…), `Vehicle`, `DriverVehicle` (relación conductor-vehículo) y `TransportModality` + `ModalityVehicleType` (tipo de servicio `passenger`/`delivery` y cobro `standard`/`taximeter`).
+- **Viajes:** `Trip` con pasajero, conductor, modalidad, vehículo, origen/destino (dirección y coordenadas), distancia/duración estimada y real, precio estimado y pagado, estado y marcas de tiempo.
+- **Pagos:** `BcvExchangeRate` (una tasa VES/USD por fecha desde dolar-bcv), `Payment` (un pago por viaje; métodos `cash`, `zelle`, `bank_transfer`, `mobile_payment`, `binance`; tasa BCV y equivalente en VES como referencia) y `PaymentTransaction` (cargos, reembolsos y ajustes). Toda la contabilidad es en USD.
+- **Mensajería:** `Conversation` (`trip` o `support`; las de viaje son únicas por `tripId`), `ConversationParticipant` y `Message` (`text`, `image` o `system`).
+- **Anuncios:** `Advertisement` con título, imagen, URL de redirección, duración, vigencia, prioridad, estado y un `placement` opcional para la etapa de frontend.
+- Restricciones que Prisma no expresa en el esquema (índices únicos parciales para dirección principal, método de pago por defecto y vehículo principal; CHECKs de coordenadas, fechas, importes, `passengerId <> driverId` y reglas de `Conversation`) deben agregarse en el SQL de la primera migración.
+
 ## Alcance actual
 
 - `GET /api/health` verifica la aplicación y la base de datos; responde `200` con `{ "status": "ok", "database": "up" }` o `503` con `{ "status": "error", "database": "down" }`.
 - CORS con allowlist explícita por entorno, prefijo global `api`, `ValidationPipe` global (`whitelist`, `forbidNonWhitelisted`, `transform`) y respuestas de error siempre en JSON.
-- Socket.IO conectado al mismo servidor HTTP con la misma allowlist de CORS. El gateway `RealtimeGateway` solo registra conexiones y desconexiones: **no hay eventos de negocio definidos** (por ejemplo, ubicación) hasta que se documenten sus nombres y payloads.
-- Pendientes: módulo `users` (CRUD y DTOs), autenticación, eventos de tiempo real y despliegue.
+- Socket.IO conectado al mismo servidor HTTP con la misma allowlist de CORS. El gateway `RealtimeGateway` solo registra conexiones y desconexiones: **no hay eventos de negocio definidos** (por ejemplo, ubicación o mensajes) hasta que se documenten sus nombres y payloads.
+- Esquema de base de datos definido en Prisma (sin migración aplicada).
+- Pendientes: migración inicial, módulos de dominio (empezando por `users`) con sus DTOs, autenticación, eventos de tiempo real y despliegue.
 
 ## Estructura
 

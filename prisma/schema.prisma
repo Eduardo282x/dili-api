@@ -13,10 +13,492 @@ enum UserRole {
   admin
 }
 
+enum UserStatus {
+  pending
+  active
+  suspended
+}
+
+enum OAuthProvider {
+  google
+  apple
+}
+
+enum DevicePlatform {
+  web
+  android
+  ios
+}
+
+enum PaymentMethodType {
+  cash
+  zelle
+  bank_transfer
+  mobile_payment
+  binance
+}
+
+enum TransportServiceType {
+  passenger
+  delivery
+}
+
+enum PricingMode {
+  standard
+  taximeter
+}
+
+enum TripStatus {
+  requested
+  accepted
+  driver_arrived
+  in_progress
+  completed
+  cancelled
+}
+
+enum CancelledBy {
+  passenger
+  driver
+  system
+}
+
+enum PaymentStatus {
+  pending
+  processing
+  paid
+  failed
+  refunded
+  cancelled
+}
+
+enum PaymentTransactionType {
+  charge
+  refund
+  adjustment
+}
+
+enum PaymentTransactionStatus {
+  pending
+  succeeded
+  failed
+  cancelled
+}
+
+enum ConversationType {
+  trip
+  support
+}
+
+enum ConversationStatus {
+  active
+  closed
+  archived
+}
+
+enum MessageType {
+  text
+  image
+  system
+}
+
 model User {
-  id    String   @id @default(uuid()) @db.Uuid
-  name  String
-  email String   @unique
-  phone String
-  role  UserRole
+  id              String     @id @default(uuid()) @db.Uuid
+  email           String     @unique @db.VarChar(320)
+  firstName       String     @map("first_name") @db.VarChar(100)
+  lastName        String     @map("last_name") @db.VarChar(100)
+  nationalId      String     @unique @map("national_id") @db.VarChar(30)
+  phone           String     @db.VarChar(30)
+  role            UserRole
+  status          UserStatus @default(pending)
+  emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz(3)
+  phoneVerifiedAt DateTime?  @map("phone_verified_at") @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt       DateTime?  @map("deleted_at") @db.Timestamptz(3)
+
+  credential               UserCredential?
+  oauthAccounts            OAuthAccount[]
+  session                  UserSession?
+  addresses                UserAddress[]
+  paymentMethods           DriverPaymentMethod[]
+  vehicleAssignments       DriverVehicle[]
+  tripsAsPassenger         Trip[]                    @relation("TripPassenger")
+  tripsAsDriver            Trip[]                    @relation("TripDriver")
+  conversationParticipants ConversationParticipant[]
+  messages                 Message[]
+
+  @@index([role])
+  @@index([status])
+  @@index([phone])
+  @@map("users")
+}
+
+/// Password credentials are only created for admins. Admin login does not use OAuth.
+model UserCredential {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @unique @map("user_id") @db.Uuid
+  passwordHash      String   @map("password_hash") @db.VarChar(255)
+  passwordUpdatedAt DateTime @default(now()) @map("password_updated_at") @db.Timestamptz(3)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_credentials")
+}
+
+model OAuthAccount {
+  id                String        @id @default(uuid()) @db.Uuid
+  userId            String        @map("user_id") @db.Uuid
+  provider          OAuthProvider
+  providerAccountId String        @map("provider_account_id") @db.VarChar(255)
+  email             String?       @db.VarChar(320)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+/// One row per user guarantees a single current device session per account.
+/// The JWT access token must be bound to this session id (or be very short-lived)
+/// so replacing the row immediately invalidates the previously logged-in device.
+model UserSession {
+  id               String         @id @default(uuid()) @db.Uuid
+  userId           String         @unique @map("user_id") @db.Uuid
+  deviceId         String         @map("device_id") @db.VarChar(128)
+  platform         DevicePlatform
+  deviceName       String?        @map("device_name") @db.VarChar(150)
+  userAgent        String?        @map("user_agent") @db.VarChar(512)
+  ipAddress        String?        @map("ip_address") @db.VarChar(45)
+  refreshTokenHash String?        @map("refresh_token_hash") @db.VarChar(255)
+  lastSeenAt       DateTime       @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt        DateTime       @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime?      @map("revoked_at") @db.Timestamptz(3)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_sessions")
+}
+
+/// Only one primary address per user. Enforce it with a partial unique index on
+/// (user_id) WHERE is_primary = true in the migration SQL.
+model UserAddress {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  label       String   @db.VarChar(50)
+  addressLine String   @map("address_line") @db.VarChar(255)
+  reference   String?  @db.VarChar(255)
+  latitude    Decimal  @db.Decimal(10, 7)
+  longitude   Decimal  @db.Decimal(10, 7)
+  isPrimary   Boolean  @default(false) @map("is_primary")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_addresses")
+}
+
+/// Payment details are method-specific and live in `details` JSONB, for example
+/// bank, account number, phone, holder document or email. Only one default method
+/// per driver is enforced with a partial unique index in the migration SQL.
+model DriverPaymentMethod {
+  id             String            @id @default(uuid()) @db.Uuid
+  driverId       String            @map("driver_id") @db.Uuid
+  type           PaymentMethodType
+  label          String?           @db.VarChar(50)
+  holderName     String            @map("holder_name") @db.VarChar(150)
+  holderDocument String?           @map("holder_document") @db.VarChar(30)
+  details        Json              @default("{}")
+  isDefault      Boolean           @default(false) @map("is_default")
+  isActive       Boolean           @default(true) @map("is_active")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  driver   User      @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  payments Payment[]
+
+  @@index([driverId, isActive])
+  @@map("driver_payment_methods")
+}
+
+model VehicleType {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(50)
+  name      String   @db.VarChar(100)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  vehicles      Vehicle[]
+  modalityLinks ModalityVehicleType[]
+
+  @@map("vehicle_types")
+}
+
+model Vehicle {
+  id            String   @id @default(uuid()) @db.Uuid
+  vehicleTypeId String   @map("vehicle_type_id") @db.Uuid
+  brand         String   @db.VarChar(100)
+  model         String   @db.VarChar(100)
+  year          Int
+  color         String   @db.VarChar(50)
+  plate         String   @unique @db.VarChar(20)
+  mileageKm     Int      @map("mileage_km")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  vehicleType       VehicleType     @relation(fields: [vehicleTypeId], references: [id], onDelete: Restrict)
+  driverAssignments DriverVehicle[]
+  trips             Trip[]
+
+  @@index([vehicleTypeId])
+  @@map("vehicles")
+}
+
+/// Only one active primary vehicle per driver is enforced with a partial unique
+/// index on (driver_id) WHERE is_primary = true AND is_active = true.
+model DriverVehicle {
+  id         String   @id @default(uuid()) @db.Uuid
+  driverId   String   @map("driver_id") @db.Uuid
+  vehicleId  String   @map("vehicle_id") @db.Uuid
+  isPrimary  Boolean  @default(false) @map("is_primary")
+  isActive   Boolean  @default(true) @map("is_active")
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  driver  User    @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+
+  @@unique([driverId, vehicleId])
+  @@index([vehicleId, isActive])
+  @@map("driver_vehicles")
+}
+
+/// A modality defines the service kind (passenger transport or delivery) and the
+/// pricing mode (standard or taximeter), plus the vehicle types it accepts.
+model TransportModality {
+  id          String               @id @default(uuid()) @db.Uuid
+  code        String               @unique @db.VarChar(50)
+  name        String               @db.VarChar(100)
+  description String?              @db.VarChar(255)
+  serviceType TransportServiceType @map("service_type")
+  pricingMode PricingMode          @map("pricing_mode")
+  isActive    Boolean              @default(true) @map("is_active")
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  vehicleTypes ModalityVehicleType[]
+  trips        Trip[]
+
+  @@map("transport_modalities")
+}
+
+model ModalityVehicleType {
+  modalityId    String @map("modality_id") @db.Uuid
+  vehicleTypeId String @map("vehicle_type_id") @db.Uuid
+
+  modality    TransportModality @relation(fields: [modalityId], references: [id], onDelete: Cascade)
+  vehicleType VehicleType       @relation(fields: [vehicleTypeId], references: [id], onDelete: Cascade)
+
+  @@id([modalityId, vehicleTypeId])
+  @@map("modality_vehicle_types")
+}
+
+/// Origin and destination are snapshots. Keep checks for coordinates, non-negative
+/// amounts, and passengerId <> driverId in the migration SQL.
+model Trip {
+  id                       String       @id @default(uuid()) @db.Uuid
+  passengerId              String       @map("passenger_id") @db.Uuid
+  driverId                 String?      @map("driver_id") @db.Uuid
+  modalityId               String       @map("modality_id") @db.Uuid
+  vehicleId                String?      @map("vehicle_id") @db.Uuid
+  status                   TripStatus   @default(requested)
+  pickupAddress            String       @map("pickup_address") @db.VarChar(255)
+  pickupReference          String?      @map("pickup_reference") @db.VarChar(255)
+  pickupLatitude           Decimal      @map("pickup_latitude") @db.Decimal(10, 7)
+  pickupLongitude          Decimal      @map("pickup_longitude") @db.Decimal(10, 7)
+  dropoffAddress           String       @map("dropoff_address") @db.VarChar(255)
+  dropoffReference         String?      @map("dropoff_reference") @db.VarChar(255)
+  dropoffLatitude          Decimal      @map("dropoff_latitude") @db.Decimal(10, 7)
+  dropoffLongitude         Decimal      @map("dropoff_longitude") @db.Decimal(10, 7)
+  estimatedDistanceKm      Decimal?     @map("estimated_distance_km") @db.Decimal(10, 2)
+  estimatedDurationMinutes Int?         @map("estimated_duration_minutes")
+  estimatedPriceUsd        Decimal      @map("estimated_price_usd") @db.Decimal(12, 2)
+  distanceKm               Decimal?     @map("distance_km") @db.Decimal(10, 2)
+  durationMinutes          Int?         @map("duration_minutes")
+  paidPriceUsd             Decimal?     @map("paid_price_usd") @db.Decimal(12, 2)
+  requestedAt              DateTime     @default(now()) @map("requested_at") @db.Timestamptz(3)
+  acceptedAt               DateTime?    @map("accepted_at") @db.Timestamptz(3)
+  startedAt                DateTime?    @map("started_at") @db.Timestamptz(3)
+  completedAt              DateTime?    @map("completed_at") @db.Timestamptz(3)
+  cancelledAt              DateTime?    @map("cancelled_at") @db.Timestamptz(3)
+  cancelledBy              CancelledBy? @map("cancelled_by")
+  cancellationReason       String?      @map("cancellation_reason") @db.VarChar(255)
+  createdAt                DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  passenger    User              @relation("TripPassenger", fields: [passengerId], references: [id], onDelete: Restrict)
+  driver       User?             @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  modality     TransportModality @relation(fields: [modalityId], references: [id], onDelete: Restrict)
+  vehicle      Vehicle?          @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  payment      Payment?
+  conversation Conversation?
+
+  @@index([passengerId, requestedAt])
+  @@index([driverId, requestedAt])
+  @@index([modalityId])
+  @@index([vehicleId])
+  @@index([status])
+  @@map("trips")
+}
+
+/// Canonical USD/VES reference rate fetched from dolar-bcv, one row per rate date.
+model BcvExchangeRate {
+  id            String   @id @default(uuid()) @db.Uuid
+  rateDate      DateTime @unique @map("rate_date") @db.Date
+  rateVesPerUsd Decimal  @map("rate_ves_per_usd") @db.Decimal(18, 6)
+  source        String   @default("dolar-bcv") @db.VarChar(50)
+  fetchedAt     DateTime @default(now()) @map("fetched_at") @db.Timestamptz(3)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  payments Payment[]
+
+  @@map("bcv_exchange_rates")
+}
+
+/// One payment per trip. All amounts are USD; the BCV rate and VES equivalent are
+/// snapshotted only as a reference. The destination snapshot preserves the
+/// driver's payment details as they were when the payment was made.
+model Payment {
+  id                         String            @id @default(uuid()) @db.Uuid
+  tripId                     String            @unique @map("trip_id") @db.Uuid
+  method                     PaymentMethodType
+  status                     PaymentStatus     @default(pending)
+  amountUsd                  Decimal           @map("amount_usd") @db.Decimal(12, 2)
+  driverPaymentMethodId      String?           @map("driver_payment_method_id") @db.Uuid
+  paymentDestinationSnapshot Json?             @map("payment_destination_snapshot")
+  exchangeRateId             String?           @map("exchange_rate_id") @db.Uuid
+  bcvRateVesPerUsd           Decimal?          @map("bcv_rate_ves_per_usd") @db.Decimal(18, 6)
+  vesEquivalent              Decimal?          @map("ves_equivalent") @db.Decimal(18, 2)
+  externalReference          String?           @map("external_reference") @db.VarChar(150)
+  paidAt                     DateTime?         @map("paid_at") @db.Timestamptz(3)
+  createdAt                  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  trip                Trip                 @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  driverPaymentMethod DriverPaymentMethod? @relation(fields: [driverPaymentMethodId], references: [id], onDelete: Restrict)
+  exchangeRate        BcvExchangeRate?     @relation(fields: [exchangeRateId], references: [id], onDelete: Restrict)
+  transactions        PaymentTransaction[]
+
+  @@index([status])
+  @@index([driverPaymentMethodId])
+  @@index([exchangeRateId])
+  @@map("payments")
+}
+
+model PaymentTransaction {
+  id                String                   @id @default(uuid()) @db.Uuid
+  paymentId         String                   @map("payment_id") @db.Uuid
+  type              PaymentTransactionType
+  status            PaymentTransactionStatus @default(pending)
+  amountUsd         Decimal                  @map("amount_usd") @db.Decimal(12, 2)
+  externalReference String?                  @map("external_reference") @db.VarChar(150)
+  notes             String?                  @db.Text
+  occurredAt        DateTime                 @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, occurredAt])
+  @@map("payment_transactions")
+}
+
+/// Main advertisement data. Placement and targeting are intentionally left open
+/// for the frontend stage; `placement` can hold a screen/slot identifier.
+model Advertisement {
+  id              String   @id @default(uuid()) @db.Uuid
+  title           String   @db.VarChar(150)
+  imageUrl        String   @map("image_url") @db.VarChar(2048)
+  redirectUrl     String   @map("redirect_url") @db.VarChar(2048)
+  altText         String?  @map("alt_text") @db.VarChar(255)
+  durationSeconds Int      @map("duration_seconds")
+  startsAt        DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt          DateTime @map("ends_at") @db.Timestamptz(3)
+  isActive        Boolean  @default(true) @map("is_active")
+  priority        Int      @default(0)
+  placement       String?  @db.VarChar(50)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([isActive, startsAt, endsAt])
+  @@map("advertisements")
+}
+
+/// `trip` conversations require tripId and are unique per trip.
+/// `support` conversations leave tripId null and can be opened as needed.
+/// Add CHECK constraints for both rules in the migration SQL.
+model Conversation {
+  id            String             @id @default(uuid()) @db.Uuid
+  type          ConversationType
+  tripId        String?            @unique @map("trip_id") @db.Uuid
+  status        ConversationStatus @default(active)
+  lastMessageAt DateTime?          @map("last_message_at") @db.Timestamptz(3)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  trip         Trip?                     @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  @@index([type, status])
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  conversationId String    @map("conversation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  joinedAt       DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+  leftAt         DateTime? @map("left_at") @db.Timestamptz(3)
+  lastReadAt     DateTime? @map("last_read_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_participants")
+}
+
+/// Text messages carry `body`; image messages carry `attachmentUrl`.
+/// A message must have at least one of them (enforced by the application).
+model Message {
+  id             String      @id @default(uuid()) @db.Uuid
+  conversationId String      @map("conversation_id") @db.Uuid
+  senderId       String      @map("sender_id") @db.Uuid
+  type           MessageType @default(text)
+  body           String?     @db.Text
+  attachmentUrl  String?     @map("attachment_url") @db.VarChar(2048)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  editedAt       DateTime?   @map("edited_at") @db.Timestamptz(3)
+  deletedAt      DateTime?   @map("deleted_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  sender       User         @relation(fields: [senderId], references: [id], onDelete: Restrict)
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@map("messages")
 }
