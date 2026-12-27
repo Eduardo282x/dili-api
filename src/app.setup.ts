@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
+import { createErrorResponse } from './common/http/api-response';
 import { CORS_METHODS, resolveCorsOrigins } from './config/cors.config';
 import { NodeEnvironment } from './config/env.validation';
 import { SocketIoAdapter } from './realtime/socket-io.adapter';
@@ -33,10 +34,10 @@ export async function configureApp(
   // Nest's JSON 404 handler only covers the global prefix. This fallback keeps
   // all unmatched routes JSON as well, instead of Express' default HTML page.
   app.getHttpAdapter().setNotFoundHandler?.((req: Request, res: Response) => {
-    res.status(404).json({
-      statusCode: 404,
-      message: `Cannot ${req.method} ${req.originalUrl}`,
-      error: 'Not Found',
-    });
+    res
+      .status(404)
+      .json(
+        createErrorResponse(`Cannot ${req.method} ${req.originalUrl}`, 404),
+      );
   });
 }

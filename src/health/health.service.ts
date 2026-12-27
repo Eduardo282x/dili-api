@@ -24,6 +24,7 @@ export class HealthService {
     } catch {
       this.logger.warn('Database health check failed');
       throw new ServiceUnavailableException({
+        message: 'Service Unavailable',
         status: 'error',
         database: 'down',
       });

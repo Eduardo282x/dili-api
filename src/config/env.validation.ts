@@ -2,11 +2,14 @@ import { plainToInstance, Type } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
   Max,
   Min,
+  MinLength,
+  ValidateIf,
   validateSync,
 } from 'class-validator';
 
@@ -35,6 +38,52 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   CORS_ORIGINS?: string;
+
+  @IsString()
+  @MinLength(32, {
+    message: 'JWT_ACCESS_SECRET must be at least 32 characters',
+  })
+  JWT_ACCESS_SECRET!: string;
+
+  @IsString()
+  @MinLength(1)
+  JWT_ISSUER = 'dili-api';
+
+  @IsString()
+  @MinLength(1)
+  JWT_AUDIENCE = 'dili-clients';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  JWT_ACCESS_TTL_MINUTES = 15;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  REFRESH_TOKEN_TTL_DAYS = 30;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(10)
+  @Max(15)
+  BCRYPT_ROUNDS = 12;
+
+  @ValidateIf(
+    (env: EnvironmentVariables) => env.NODE_ENV === NodeEnvironment.Production,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'GOOGLE_CLIENT_IDS is required in production' })
+  GOOGLE_CLIENT_IDS?: string;
+
+  @ValidateIf(
+    (env: EnvironmentVariables) => env.NODE_ENV === NodeEnvironment.Production,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'APPLE_CLIENT_IDS is required in production' })
+  APPLE_CLIENT_IDS?: string;
 }
 
 export function validateEnvironment(

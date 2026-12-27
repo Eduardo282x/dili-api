@@ -7,6 +7,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { Public } from '../src/auth/decorators/public.decorator';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 class ValidationProbeDto {
@@ -15,6 +16,7 @@ class ValidationProbeDto {
   name!: string;
 }
 
+@Public()
 @Controller('validation-probe')
 class ValidationProbeController {
   @Post()
@@ -71,7 +73,12 @@ describe('Dili API (e2e)', () => {
       .get('/api/health')
       .expect(200);
 
-    expect(response.body).toEqual({ status: 'ok', database: 'up' });
+    expect(response.body).toEqual({
+      success: true,
+      message: 'OK',
+      statusCode: 200,
+      data: { status: 'ok', database: 'up' },
+    });
   });
 
   it('returns a JSON 503 when the database is unavailable', async () => {
@@ -82,7 +89,12 @@ describe('Dili API (e2e)', () => {
       .expect(503);
 
     expect(response.headers['content-type']).toMatch(/application\/json/);
-    expect(response.body).toEqual({ status: 'error', database: 'down' });
+    expect(response.body).toEqual({
+      success: false,
+      message: 'Service Unavailable',
+      statusCode: 503,
+      data: { status: 'error', database: 'down' },
+    });
   });
 
   it('keeps routes without the /api prefix out of the API', async () => {
@@ -91,9 +103,11 @@ describe('Dili API (e2e)', () => {
       .expect(404);
 
     expect(response.headers['content-type']).toMatch(/application\/json/);
-    expect(response.body).toMatchObject({
+    expect(response.body).toEqual({
+      success: false,
+      message: 'Cannot GET /health',
       statusCode: 404,
-      error: 'Not Found',
+      data: {},
     });
   });
 
@@ -103,9 +117,11 @@ describe('Dili API (e2e)', () => {
       .expect(404);
 
     expect(response.headers['content-type']).toMatch(/application\/json/);
-    expect(response.body).toMatchObject({
+    expect(response.body).toEqual({
+      success: false,
+      message: 'Cannot GET /api/does-not-exist',
       statusCode: 404,
-      error: 'Not Found',
+      data: {},
     });
   });
 
@@ -132,7 +148,12 @@ describe('Dili API (e2e)', () => {
       .post('/api/validation-probe')
       .send({ name: 'Dili' })
       .expect(201)
-      .expect({ name: 'Dili' });
+      .expect({
+        success: true,
+        message: 'Created',
+        statusCode: 201,
+        data: { name: 'Dili' },
+      });
   });
 
   it('rejects unknown and invalid body properties with JSON errors', async () => {
@@ -144,16 +165,28 @@ describe('Dili API (e2e)', () => {
     expect(unknownProperty.headers['content-type']).toMatch(
       /application\/json/,
     );
-    expect(unknownProperty.body.message).toContain(
-      'property unexpected should not exist',
-    );
+    expect(unknownProperty.body).toEqual({
+      success: false,
+      message: 'Validation failed',
+      statusCode: 400,
+      data: {
+        errors: expect.arrayContaining([
+          'property unexpected should not exist',
+        ]),
+      },
+    });
 
     const invalidProperty = await request(app.getHttpServer())
       .post('/api/validation-probe')
       .send({ name: 'D' })
       .expect(400);
 
-    expect(invalidProperty.body.message).toContain(
+    expect(invalidProperty.body).toMatchObject({
+      success: false,
+      message: 'Validation failed',
+      statusCode: 400,
+    });
+    expect(invalidProperty.body.data.errors).toContain(
       'name must be longer than or equal to 2 characters',
     );
   });
