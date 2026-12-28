@@ -81,13 +81,48 @@ Antes de aplicarla, agregá al SQL los índices únicos parciales (dirección pr
 
 ### Modelo de datos
 
-- **Identidad y acceso:** `User` (rol único `passenger | driver | admin`, nombres, apellidos, cédula única, email único, teléfono, estado), `UserCredential` (hash de contraseña solo para admin), `OAuthAccount` (`google`/`apple`), `UserSession` (una fila por usuario para impedir dos sesiones activas) y `UserAddress` (direcciones guardadas, con una principal).
-- **Conductores:** `DriverPaymentMethod` con datos de cobro por método (`cash`, `zelle`, `bank_transfer`, `mobile_payment`, `binance`), `VehicleType` (Moto, Carro…), `Vehicle`, `DriverVehicle` (relación conductor-vehículo) y `TransportModality` + `ModalityVehicleType` (tipo de servicio `passenger`/`delivery` y cobro `standard`/`taximeter`).
-- **Viajes:** `Trip` con pasajero, conductor, modalidad, vehículo, origen/destino (dirección y coordenadas), distancia/duración estimada y real, precio estimado y pagado, estado y marcas de tiempo.
+- **Identidad y acceso:** `User` (rol único `passenger | driver | admin`, nombres, apellidos, cédula única, email único, teléfono, estado), `UserCredential` (hash de contraseña solo para admin), `OAuthAccount` (`google`/`apple`), `UserSession` (una fila por usuario para impedir dos sesiones activas), `UserAddress` (direcciones guardadas, con una principal) y `PassengerPreference` (preferencias de viaje del pasajero).
+- **Conductores:** `DriverPaymentMethod` con datos de cobro por método (`cash`, `zelle`, `bank_transfer`, `mobile_payment`, `binance`), `VehicleType` (Moto, Carro…), `Vehicle` (incluye `preferences` JSONB con características como aire acondicionado, música, `petFriendly` y `childSeat`), `DriverVehicle` (relación conductor-vehículo) y `TransportModality` + `ModalityVehicleType` (tipo de servicio `passenger`/`delivery` y cobro `standard`/`taximeter`).
+- **Viajes:** `Trip` con pasajero, conductor, modalidad, vehículo, origen/destino (dirección y coordenadas), distancia/duración estimada y real, precio estimado y pagado, estado, marcas de tiempo y snapshot de preferencias (`passengerPreferences`).
 - **Pagos:** `BcvExchangeRate` (una tasa VES/USD por fecha desde dolar-bcv), `Payment` (un pago por viaje; métodos `cash`, `zelle`, `bank_transfer`, `mobile_payment`, `binance`; tasa BCV y equivalente en VES como referencia) y `PaymentTransaction` (cargos, reembolsos y ajustes). Toda la contabilidad es en USD.
 - **Mensajería:** `Conversation` (`trip` o `support`; las de viaje son únicas por `tripId`), `ConversationParticipant` y `Message` (`text`, `image` o `system`).
 - **Anuncios:** `Advertisement` con título, imagen, URL de redirección, duración, vigencia, prioridad, estado y un `placement` opcional para la etapa de frontend.
-- Restricciones que Prisma no expresa en el esquema (índices únicos parciales para dirección principal, método de pago por defecto y vehículo principal; CHECKs de coordenadas, fechas, importes, `passengerId <> driverId` y reglas de `Conversation`) deben agregarse en el SQL de la primera migración.
+- Restricciones que Prisma no expresa en el esquema (índices únicos parciales para dirección principal, método de pago por defecto y vehículo principal; CHECKs de coordenadas, fechas, importes, `passengerId <> driverId` y reglas de `Conversation`) deben agregarse en el SQL de la primera migración. Si se van a filtrar vehículos por características JSON, agregar también un índice GIN sobre `vehicles.preferences`.
+
+### Preferencias de viaje
+
+- `passenger_preferences` guarda **una fila por pasajero** (`user_id` único) con sus preferencias por defecto en `preferences` (JSONB). Solo aplica a usuarios con rol `passenger`.
+- `vehicles.preferences` (JSONB) guarda las características del vehículo; pueden editarlo tanto el conductor como un administrador cuando exista el módulo de vehículos.
+- `trips.passenger_preferences` (JSONB) guarda el snapshot usado en el viaje: si al solicitar se envían preferencias puntuales se usa ese override; si no, se copian las preferencias guardadas del pasajero. Editar el perfil después no altera viajes anteriores.
+
+Claves conocidas por ahora (se validan en DTOs; el JSONB permite agregar claves nuevas sin migrar):
+
+```json
+// Pasajero
+{
+  "airConditioning": true,
+  "quietRide": false,
+  "music": true,
+  "musicVolume": "moderate",
+  "musicGenre": "salsa",
+  "petFriendly": true,
+  "childSeat": false
+}
+```
+
+```json
+// Vehículo
+{
+  "airConditioning": true,
+  "music": true,
+  "petFriendly": true,
+  "childSeat": false
+}
+```
+
+- `musicVolume`: `soft | moderate | high` (solo aplica si `music` es `true`).
+- `quietRide` significa sin conversación; puede combinarse con música.
+- Claves desconocidas deben rechazarse en los DTOs hasta que exista el catálogo dinámico y las tablas de referencia.
 
 ## Autenticación y respuestas
 

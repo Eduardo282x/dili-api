@@ -121,6 +121,7 @@ model User {
   oauthAccounts            OAuthAccount[]
   session                  UserSession?
   addresses                UserAddress[]
+  passengerPreference      PassengerPreference?
   paymentMethods           DriverPaymentMethod[]
   vehicleAssignments       DriverVehicle[]
   tripsAsPassenger         Trip[]                    @relation("TripPassenger")
@@ -207,6 +208,22 @@ model UserAddress {
   @@map("user_addresses")
 }
 
+/// One row per passenger with their default ride preferences as flexible JSONB.
+/// Known keys: airConditioning, quietRide, music, musicVolume (soft|moderate|high),
+/// musicGenre, petFriendly, childSeat. Validate keys in DTOs until preferences are
+/// normalized into reference tables. Only passengers use this table.
+model PassengerPreference {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @unique @map("user_id") @db.Uuid
+  preferences Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("passenger_preferences")
+}
+
 /// Payment details are method-specific and live in `details` JSONB, for example
 /// bank, account number, phone, holder document or email. Only one default method
 /// per driver is enforced with a partial unique index in the migration SQL.
@@ -244,6 +261,9 @@ model VehicleType {
   @@map("vehicle_types")
 }
 
+/// Flexible JSONB features of the vehicle. Known keys: airConditioning, music,
+/// petFriendly, childSeat. Both drivers and admins may update it through the
+/// vehicle module once implemented.
 model Vehicle {
   id            String   @id @default(uuid()) @db.Uuid
   vehicleTypeId String   @map("vehicle_type_id") @db.Uuid
@@ -254,6 +274,7 @@ model Vehicle {
   plate         String   @unique @db.VarChar(20)
   mileageKm     Int      @map("mileage_km")
   isActive      Boolean  @default(true) @map("is_active")
+  preferences   Json     @default("{}")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -315,8 +336,8 @@ model ModalityVehicleType {
   @@map("modality_vehicle_types")
 }
 
-/// Origin and destination are snapshots. Keep checks for coordinates, non-negative
-/// amounts, and passengerId <> driverId in the migration SQL.
+/// Origin, destination and requested preferences are snapshots. Keep checks for
+/// coordinates, non-negative amounts, and passengerId <> driverId in the migration SQL.
 model Trip {
   id                       String       @id @default(uuid()) @db.Uuid
   passengerId              String       @map("passenger_id") @db.Uuid
@@ -345,6 +366,7 @@ model Trip {
   cancelledAt              DateTime?    @map("cancelled_at") @db.Timestamptz(3)
   cancelledBy              CancelledBy? @map("cancelled_by")
   cancellationReason       String?      @map("cancellation_reason") @db.VarChar(255)
+  passengerPreferences     Json         @default("{}") @map("passenger_preferences")
   createdAt                DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
