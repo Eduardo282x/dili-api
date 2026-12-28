@@ -81,9 +81,9 @@ Antes de aplicarla, agregá al SQL los índices únicos parciales (dirección pr
 
 ### Modelo de datos
 
-- **Identidad y acceso:** `User` (rol único `passenger | driver | admin`, nombres, apellidos, cédula única, email único, teléfono, estado), `UserCredential` (hash de contraseña solo para admin), `OAuthAccount` (`google`/`apple`), `UserSession` (una fila por usuario para impedir dos sesiones activas), `UserAddress` (direcciones guardadas, con una principal) y `PassengerPreference` (preferencias de viaje del pasajero).
+- **Identidad y acceso:** `User` (rol único `passenger | driver | admin`, nombres, apellidos, cédula única, email único, teléfono, estado), `UserCredential` (hash de contraseña solo para admin), `OAuthAccount` (`google`/`apple`), `UserSession` (una fila por usuario para impedir dos sesiones activas), `UserAddress` (direcciones guardadas, con una principal), `PassengerPreference` (preferencias de viaje del pasajero) y `PassengerContact` (familiares/amigos para los que el pasajero puede pedir viajes).
 - **Conductores:** `DriverPaymentMethod` con datos de cobro por método (`cash`, `zelle`, `bank_transfer`, `mobile_payment`, `binance`), `VehicleType` (Moto, Carro…), `Vehicle` (incluye `preferences` JSONB con características como aire acondicionado, música, `petFriendly` y `childSeat`), `DriverVehicle` (relación conductor-vehículo) y `TransportModality` + `ModalityVehicleType` (tipo de servicio `passenger`/`delivery` y cobro `standard`/`taximeter`).
-- **Viajes:** `Trip` con pasajero, conductor, modalidad, vehículo, origen/destino (dirección y coordenadas), distancia/duración estimada y real, precio estimado y pagado, estado, marcas de tiempo y snapshot de preferencias (`passengerPreferences`).
+- **Viajes:** `Trip` con pasajero (`passengerId`, siempre el titular que solicita y paga), contacto beneficiario opcional (`passengerContactId`) y snapshot de sus datos (`bookedForFirstName`, `bookedForLastName`, `bookedForPhone`), conductor, modalidad, vehículo, origen/destino (dirección y coordenadas), distancia/duración estimada y real, precio estimado y pagado, estado, marcas de tiempo y snapshot de preferencias (`passengerPreferences`).
 - **Pagos:** `BcvExchangeRate` (una tasa VES/USD por fecha desde dolar-bcv), `Payment` (un pago por viaje; métodos `cash`, `zelle`, `bank_transfer`, `mobile_payment`, `binance`; tasa BCV y equivalente en VES como referencia) y `PaymentTransaction` (cargos, reembolsos y ajustes). Toda la contabilidad es en USD.
 - **Mensajería:** `Conversation` (`trip` o `support`; las de viaje son únicas por `tripId`), `ConversationParticipant` y `Message` (`text`, `image` o `system`).
 - **Anuncios:** `Advertisement` con título, imagen, URL de redirección, duración, vigencia, prioridad, estado y un `placement` opcional para la etapa de frontend.
@@ -123,6 +123,14 @@ Claves conocidas por ahora (se validan en DTOs; el JSONB permite agregar claves 
 - `musicVolume`: `soft | moderate | high` (solo aplica si `music` es `true`).
 - `quietRide` significa sin conversación; puede combinarse con música.
 - Claves desconocidas deben rechazarse en los DTOs hasta que exista el catálogo dinámico y las tablas de referencia.
+
+### Contactos para reservar viajes (`passenger_contacts`)
+
+- `PassengerContact` guarda personas sin cuenta propia (familiares, amistades) para las que un pasajero puede solicitar un viaje. Campos: `userId` (dueño de la agenda), `firstName`, `lastName`, `phone`, `relationship` opcional (`familiar`, `amigo`, `otro`, etc.), `deletedAt` para ocultarlo sin romper historial.
+- Solo los usuarios con rol `passenger` pueden tener contactos; cada usuario solo ve y usa los suyos.
+- `Trip.passengerId` sigue siendo el titular que solicita y paga. Si el viaje es para otra persona, se envía `passengerContactId` y el servicio valida que el contacto pertenezca a ese `passengerId`; además copia `firstName`, `lastName` y `phone` a `bookedForFirstName`, `bookedForLastName` y `bookedForPhone` como snapshot para el conductor.
+- Si `passengerContactId` es `null`, el viaje es para el propio titular. Si el contacto se edita o elimina después, el viaje conserva el snapshot; la FK usa `onDelete: SetNull`.
+- La conversación y el pago pertenecen al titular, no al contacto.
 
 ## Autenticación y respuestas
 

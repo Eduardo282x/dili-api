@@ -122,6 +122,7 @@ model User {
   session                  UserSession?
   addresses                UserAddress[]
   passengerPreference      PassengerPreference?
+  passengerContacts        PassengerContact[]
   paymentMethods           DriverPaymentMethod[]
   vehicleAssignments       DriverVehicle[]
   tripsAsPassenger         Trip[]                    @relation("TripPassenger")
@@ -222,6 +223,29 @@ model PassengerPreference {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("passenger_preferences")
+}
+
+/// Third-party people (family, friends, etc.) that a passenger can book trips for.
+/// They are not User accounts: they have no login, role, email or credentials.
+/// `relationship` is an optional label such as "familiar", "amigo" or "otro".
+/// Only users with the passenger role may own contacts (enforced in services).
+model PassengerContact {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  firstName    String    @map("first_name") @db.VarChar(100)
+  lastName     String    @map("last_name") @db.VarChar(100)
+  phone        String    @db.VarChar(30)
+  relationship String?   @db.VarChar(50)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trips Trip[]
+
+  @@index([userId])
+  @@index([userId, phone])
+  @@map("passenger_contacts")
 }
 
 /// Payment details are method-specific and live in `details` JSONB, for example
@@ -336,11 +360,18 @@ model ModalityVehicleType {
   @@map("modality_vehicle_types")
 }
 
-/// Origin, destination and requested preferences are snapshots. Keep checks for
-/// coordinates, non-negative amounts, and passengerId <> driverId in the migration SQL.
+/// Origin, destination, booked-for contact and requested preferences are snapshots.
+/// `passengerId` is always the account holder who requests/pays. When
+/// `passengerContactId` is set, the bookedFor* fields keep the contact data shown to
+/// the driver even if the contact is later edited or deleted. Keep checks for
+/// coordinates, non-negative amounts, and passengerId <> driverId in migration SQL.
 model Trip {
   id                       String       @id @default(uuid()) @db.Uuid
   passengerId              String       @map("passenger_id") @db.Uuid
+  passengerContactId       String?      @map("passenger_contact_id") @db.Uuid
+  bookedForFirstName       String?      @map("booked_for_first_name") @db.VarChar(100)
+  bookedForLastName        String?      @map("booked_for_last_name") @db.VarChar(100)
+  bookedForPhone           String?      @map("booked_for_phone") @db.VarChar(30)
   driverId                 String?      @map("driver_id") @db.Uuid
   modalityId               String       @map("modality_id") @db.Uuid
   vehicleId                String?      @map("vehicle_id") @db.Uuid
@@ -370,14 +401,16 @@ model Trip {
   createdAt                DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  passenger    User              @relation("TripPassenger", fields: [passengerId], references: [id], onDelete: Restrict)
-  driver       User?             @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
-  modality     TransportModality @relation(fields: [modalityId], references: [id], onDelete: Restrict)
-  vehicle      Vehicle?          @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  payment      Payment?
-  conversation Conversation?
+  passenger        User              @relation("TripPassenger", fields: [passengerId], references: [id], onDelete: Restrict)
+  passengerContact PassengerContact? @relation(fields: [passengerContactId], references: [id], onDelete: SetNull)
+  driver           User?             @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  modality         TransportModality @relation(fields: [modalityId], references: [id], onDelete: Restrict)
+  vehicle          Vehicle?          @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  payment          Payment?
+  conversation     Conversation?
 
   @@index([passengerId, requestedAt])
+  @@index([passengerContactId])
   @@index([driverId, requestedAt])
   @@index([modalityId])
   @@index([vehicleId])
